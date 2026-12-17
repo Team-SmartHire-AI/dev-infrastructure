@@ -46,26 +46,27 @@ SmartHire AI is an AI-powered recruitment platform built on an event-driven micr
 ## 4. Folder Structure
 
 ```text
-infrastructure/
-├── compose.yaml                      # PostgreSQL, MongoDB, RabbitMQ, volumes, shared network
-├── .env.example                      # Shared infrastructure admin & port placeholders (tracked)
+dev-infrastructure/
 ├── .gitignore                        # Excludes .env, logs, and OS/IDE files
 ├── .gitattributes                    # Enforces LF line endings on shell scripts & configs
-├── README.md                         # Infrastructure setup and operations guide
-├── postgres/
-│   └── init/
-│       └── 01-init-databases.sh      # Base cluster hardening (no hardcoded service DBs)
-├── rabbitmq/
-│   └── rabbitmq.conf                 # Minimal broker and management configuration
-├── scripts/
-│   ├── provision-postgres-db.sh      # On-demand PostgreSQL DB + role provisioning (Bash)
-│   ├── provision-postgres-db.ps1     # On-demand PostgreSQL DB + role provisioning (PowerShell)
-│   ├── provision-mongo-db.sh         # On-demand MongoDB DB + scoped user provisioning (Bash)
-│   ├── provision-mongo-db.ps1        # On-demand MongoDB DB + scoped user provisioning (PowerShell)
-│   ├── smoke-test.sh                 # Cross-platform verification (Linux / macOS)
-│   └── smoke-test.ps1                # Cross-platform verification (Windows PowerShell)
-└── docs/
-    └── service-integration.md        # Microservice connection & network integration guide
+└── infrastructure/
+    ├── docker-compose.yml            # PostgreSQL, MongoDB, RabbitMQ, volumes, shared network
+    ├── .env                          # Local environment config (gitignored, not committed)
+    ├── .env.example                  # Shared infrastructure admin & port placeholders (tracked)
+    ├── README.md                     # Infrastructure setup and operations guide
+    ├── init/
+    │   └── 01-init-databases.sh      # Base cluster hardening (no hardcoded service DBs)
+    ├── config/
+    │   └── rabbitmq.conf             # Minimal broker and management configuration
+    ├── scripts/
+    │   ├── provision-postgres-db.sh  # On-demand PostgreSQL DB + role provisioning (Bash)
+    │   ├── provision-postgres-db.ps1 # On-demand PostgreSQL DB + role provisioning (PowerShell)
+    │   ├── provision-mongo-db.sh     # On-demand MongoDB DB + scoped user provisioning (Bash)
+    │   ├── provision-mongo-db.ps1    # On-demand MongoDB DB + scoped user provisioning (PowerShell)
+    │   ├── smoke-test.sh             # Cross-platform verification (Linux / macOS)
+    │   └── smoke-test.ps1            # Cross-platform verification (Windows PowerShell)
+    └── docs/
+        └── service-integration.md    # Microservice connection & network integration guide
 ```
 
 ## 5. Required Prerequisites
@@ -88,8 +89,8 @@ docker info
 ## 7. Repository Cloning Instructions
 
 ```bash
-git clone https://github.com/Team-SmartHire-AI/dev-infrastructure.git infrastructure
-cd infrastructure
+git clone https://github.com/Team-SmartHire-AI/dev-infrastructure.git
+cd dev-infrastructure/infrastructure
 ```
 
 ## 8. Environment Variable Setup
@@ -185,7 +186,7 @@ Creates/updates a user inside `<db_name>` with `readWrite` and `dbAdmin` roles s
 ./scripts/provision-mongo-db.sh <service_db> <service_user>
 ```
 
-- **Initialization note:** `postgres/init/01-init-databases.sh` runs only on an empty `smarthire-postgres-data` volume and only hardens the base `POSTGRES_DB`. On-demand provisioning scripts work against the running container at any time without deleting existing volumes.
+- **Initialization note:** `init/01-init-databases.sh` runs only on an empty `smarthire-postgres-data` volume and only hardens the base `POSTGRES_DB`. On-demand provisioning scripts work against the running container at any time without deleting existing volumes.
 - **Schema ownership:** Tables, collections, indexes, and migrations are owned strictly by each individual microservice repository—never by `infrastructure/`.
 
 ## 12. RabbitMQ Management Dashboard Access
@@ -208,11 +209,11 @@ When running a microservice inside Docker (from its own repository), attach its 
 - **MongoDB:** `mongo:27017`
 - **RabbitMQ:** `rabbitmq:5672`
 
-See [docs/service-integration.md](./docs/service-integration.md) for full `compose.yaml` and `.env` examples.
+See [docs/service-integration.md](./docs/service-integration.md) for full `docker-compose.yml` and `.env` examples.
 
 ## 15. Docker Networking Explanation
 
-- `compose.yaml` defines a shared bridge network named `smarthire-network`.
+- `docker-compose.yml` defines a shared bridge network named `smarthire-network`.
 - Containers attached to `smarthire-network` resolve each other by service name (`postgres`, `mongo`, `rabbitmq`).
 - **Network lifecycle:** If external microservice containers are attached to `smarthire-network`, `docker compose down` in `infrastructure/` cannot remove the network until those application containers are stopped/disconnected first. Stop application containers before bringing down the infrastructure network.
 
@@ -221,7 +222,7 @@ See [docs/service-integration.md](./docs/service-integration.md) for full `compo
 Run inside `infrastructure/`:
 
 ```bash
-docker compose config --quiet   # Validate compose.yaml and required .env variables
+docker compose config --quiet   # Validate docker-compose.yml and required .env variables
 docker compose pull             # Pull pinned official images
 docker compose up -d --wait     # Start services and wait until health checks pass
 docker compose ps               # View container status and health
@@ -243,7 +244,7 @@ docker compose down             # Stop and remove containers & network (keeps vo
 
 ### Startup Dependencies & Resilience
 - PostgreSQL, MongoDB, and RabbitMQ have **no `depends_on` links between them** because they are independent services.
-- Within the *same* `compose.yaml`, you can use `depends_on` with `condition: service_healthy`.
+- Within the *same* `docker-compose.yml`, you can use `depends_on` with `condition: service_healthy`.
 - Across *independent* Compose repositories, Docker Compose `depends_on` **cannot** reference containers in another Compose file. Every microservice **must** implement startup connection retries/backoff for its database and automatic reconnection handling for RabbitMQ.
 - **Recommended order:** Start `infrastructure` (`docker compose up -d --wait`) → start microservices. On shutdown: stop microservices → stop `infrastructure`.
 
@@ -271,7 +272,7 @@ Named volumes: `smarthire-postgres-data`, `smarthire-mongo-data`, and `smarthire
 
 ## 19. Provisioning a New Microservice Database
 
-Simply run the appropriate on-demand provisioning script for the new microservice (no edits to `compose.yaml`, `.env.example`, or init scripts required):
+Simply run the appropriate on-demand provisioning script for the new microservice (no edits to `docker-compose.yml`, `.env.example`, or init scripts required):
 - PostgreSQL: `.\scripts\provision-postgres-db.ps1 <service_db> <service_user>` or `./scripts/provision-postgres-db.sh <service_db> <service_user>`
 - MongoDB: `.\scripts\provision-mongo-db.ps1 <service_db> <service_user>` or `./scripts/provision-mongo-db.sh <service_db> <service_user>`
 
@@ -293,7 +294,7 @@ Simply run the appropriate on-demand provisioning script for the new microservic
 | **PostgreSQL / MongoDB authentication failures** | Password mismatch with existing volume, unescaped special characters in URI, wrong `authSource=<db_name>` for MongoDB, or service DB/user not yet provisioned via `scripts/provision-*`. |
 | **RabbitMQ authentication failures** | Credentials in `.env` do not match the already-initialized `smarthire-rabbitmq-data` volume, or special characters in `RABBITMQ_URL` need URL encoding. |
 | **Unhealthy containers** | Inspect `docker compose logs postgres`, `docker compose logs mongo`, or `docker compose logs rabbitmq`. |
-| **Database init scripts not executing** | `postgres/init/` only runs on a brand-new empty volume. Use `scripts/provision-postgres-db.*` to create databases at any time without touching volumes. |
+| **Database init scripts not executing** | `init/` only runs on a brand-new empty volume. Use `scripts/provision-postgres-db.*` to create databases at any time without touching volumes. |
 | **Existing volumes contain older admin credentials** | Changing admin passwords in `.env` after initial startup does not alter existing root users stored in volumes. Update the password inside the DB/broker or intentionally reset local volumes (`docker compose down -v`). |
 | **Microservices unable to connect** | Confirm `docker compose ps` shows `healthy`, verify host/port vs container hostname, and check provisioned credentials. |
 | **Incorrect `localhost` inside containers** | Inside a Docker container, `localhost` refers to that container itself. Use `postgres`, `mongo`, and `rabbitmq` instead of `localhost`. |

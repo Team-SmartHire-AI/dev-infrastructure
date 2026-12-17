@@ -45,13 +45,13 @@ cleanup() {
 
   if [[ -n "${POSTGRES_USER:-}" && -n "${POSTGRES_PASSWORD:-}" ]]; then
     for db in "$SMOKE_PG_DB_A" "$SMOKE_PG_DB_B"; do
-      [[ -n "$db" ]] && docker compose -f "${INFRA_DIR}/compose.yaml" exec -T -e PGPASSWORD="$POSTGRES_PASSWORD" postgres \
+      [[ -n "$db" ]] && docker compose -f "${INFRA_DIR}/docker-compose.yml" exec -T -e PGPASSWORD="$POSTGRES_PASSWORD" postgres \
         psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v db_name="$db" >/dev/null 2>&1 <<'EOSQL' || true
 SELECT format('DROP DATABASE IF EXISTS %I', :'db_name') \gexec
 EOSQL
     done
     for role in "$SMOKE_PG_USER_A" "$SMOKE_PG_USER_B"; do
-      [[ -n "$role" ]] && docker compose -f "${INFRA_DIR}/compose.yaml" exec -T -e PGPASSWORD="$POSTGRES_PASSWORD" postgres \
+      [[ -n "$role" ]] && docker compose -f "${INFRA_DIR}/docker-compose.yml" exec -T -e PGPASSWORD="$POSTGRES_PASSWORD" postgres \
         psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v role_name="$role" >/dev/null 2>&1 <<'EOSQL' || true
 SELECT format('DROP ROLE IF EXISTS %I', :'role_name') \gexec
 EOSQL
@@ -59,7 +59,7 @@ EOSQL
   fi
 
   if [[ -n "$SMOKE_MONGO_DB" && -n "${MONGO_INITDB_ROOT_USERNAME:-}" && -n "${MONGO_INITDB_ROOT_PASSWORD:-}" ]]; then
-    docker compose -f "${INFRA_DIR}/compose.yaml" exec -T \
+    docker compose -f "${INFRA_DIR}/docker-compose.yml" exec -T \
       -e TARGET_DB="$SMOKE_MONGO_DB" \
       -e TARGET_USER="$SMOKE_MONGO_USER" \
       mongo mongosh --quiet \
@@ -124,7 +124,7 @@ run_psql_in_container() {
   local password="$2"
   local db="$3"
   local sql="$4"
-  docker compose -f "${INFRA_DIR}/compose.yaml" exec -T -e PGPASSWORD="$password" postgres \
+  docker compose -f "${INFRA_DIR}/docker-compose.yml" exec -T -e PGPASSWORD="$password" postgres \
     psql -h 127.0.0.1 -U "$user" -d "$db" -v ON_ERROR_STOP=1 -tAc "$sql" >/dev/null 2>&1
 }
 

@@ -87,9 +87,9 @@ RABBITMQ_URL=amqp://<RABBITMQ_USER>:<URL_ENCODED_PASSWORD>@rabbitmq:5672
 
 ---
 
-## 5. Example External Docker Network Configuration (`compose.yaml` in a Microservice Repo)
+## 5. Example External Docker Network Configuration (`docker-compose.yml` in a Microservice Repo)
 
-Add this snippet to a microservice repository's `compose.yaml` (without modifying `infrastructure/compose.yaml`):
+Add this snippet to a microservice repository's `docker-compose.yml` (without modifying `infrastructure/docker-compose.yml`):
 
 ```yaml
 services:

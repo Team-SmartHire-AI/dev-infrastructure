@@ -93,7 +93,7 @@ function Invoke-PsqlCheck {
   $prevErrorAction = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {
-    $output = & docker compose -f (Join-Path $InfraDir 'compose.yaml') exec -T -e "PGPASSWORD=$Password" postgres `
+    $output = & docker compose -f (Join-Path $InfraDir 'docker-compose.yml') exec -T -e "PGPASSWORD=$Password" postgres `
       psql -h 127.0.0.1 -U $User -d $Database -v ON_ERROR_STOP=1 -tAc $Sql 2>&1
     return @{
       ExitCode = $LASTEXITCODE
@@ -378,7 +378,7 @@ if (process.env.TARGET_USER && targetDb.getUser(process.env.TARGET_USER)) {
 }
 targetDb.dropDatabase();
 '@
-      $mongoCleanup | & docker compose -f (Join-Path $InfraDir 'compose.yaml') exec -T `
+      $mongoCleanup | & docker compose -f (Join-Path $InfraDir 'docker-compose.yml') exec -T `
         -e "TARGET_DB=$smokeMongoDb" -e "TARGET_USER=$smokeMongoUser" `
         mongo mongosh --quiet `
         --username $envMap['MONGO_INITDB_ROOT_USERNAME'] `
