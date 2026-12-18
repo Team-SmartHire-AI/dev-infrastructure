@@ -116,6 +116,9 @@ $smokeMongoDb = "smoke_mongo_$suffix"
 $smokeMongoUser = "smoke_mongo_user_$suffix"
 $smokeMongoPass = "smoke_mongo_pass_$suffix"
 
+$smokeRmqAppUser = "smoke_rmq_app_$suffix"
+$smokeRmqAppPass = "smoke_rmq_pass_$suffix"
+
 $tempQueue = "smarthire-smoke-test-$suffix"
 
 $envMap = $null
@@ -301,15 +304,66 @@ try {
   $vhost = if ($envMap['RABBITMQ_VHOST']) { $envMap['RABBITMQ_VHOST'] } else { '/' }
   $encodedVhost = [System.Uri]::EscapeDataString($vhost)
   $baseMgmt = "http://127.0.0.1:$mgmtPort/api"
-  $basicToken = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("$($envMap['RABBITMQ_USER']):$($envMap['RABBITMQ_PASSWORD'])"))
+  $basicToken = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("$($envMap['RABBITMQ_ADMIN_USER']):$($envMap['RABBITMQ_ADMIN_PASSWORD'])"))
   $authHeaders = @{ Authorization = "Basic $basicToken" }
 
   try {
     $null = Invoke-RestMethod -Uri "$baseMgmt/overview" -Headers $authHeaders -Method Get
-    Add-Pass 'RabbitMQ management API is reachable'
+    Add-Pass 'RabbitMQ management API is reachable by administrator'
   }
   catch {
-    Add-Fail 'RabbitMQ management API is unreachable or authentication failed'
+    Add-Fail 'RabbitMQ management API is unreachable or administrator authentication failed'
+  }
+
+  try {
+    & (Join-Path $ScriptDir 'provision-rabbitmq-user.ps1') -Username $smokeRmqAppUser -Password $smokeRmqAppPass *> $null
+    $prevErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      & docker compose exec -T rabbitmq rabbitmqctl authenticate_user $smokeRmqAppUser $smokeRmqAppPass *> $null
+      $authExit = $LASTEXITCODE
+    }
+    finally {
+      $ErrorActionPreference = $prevErrorAction
+    }
+    if ($authExit -eq 0) {
+      Add-Pass 'On-demand RabbitMQ provisioning script created non-admin application user'
+    }
+    else {
+      Add-Fail 'Provisioned RabbitMQ application user failed authentication'
+    }
+  }
+  catch {
+    Add-Fail "On-demand RabbitMQ provisioning script failed: $($_.Exception.Message)"
+  }
+
+  try {
+    $userInfo = Invoke-RestMethod -Uri "$baseMgmt/users/$smokeRmqAppUser" -Headers $authHeaders -Method Get
+    if ($null -eq $userInfo.tags -or $userInfo.tags.Count -eq 0) {
+      Add-Pass 'Provisioned RabbitMQ application user has no administrator or management tags'
+    }
+    else {
+      Add-Fail "Provisioned RabbitMQ application user has unexpected tags: $($userInfo.tags -join ',')"
+    }
+  }
+  catch {
+    Add-Fail 'Failed to inspect provisioned RabbitMQ application user tags'
+  }
+
+  $appBasicToken = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("${smokeRmqAppUser}:${smokeRmqAppPass}"))
+  $appHeaders = @{ Authorization = "Basic $appBasicToken" }
+  $mgmtDenied = $false
+  try {
+    $null = Invoke-RestMethod -Uri "$baseMgmt/overview" -Headers $appHeaders -Method Get
+  }
+  catch {
+    $mgmtDenied = $true
+  }
+  if ($mgmtDenied) {
+    Add-Pass 'Provisioned RabbitMQ application user cannot access admin management API'
+  }
+  else {
+    Add-Fail 'Provisioned RabbitMQ application user unexpectedly accessed admin management API'
   }
 
   $marker = 'smarthire-smoke-ok'
@@ -408,6 +462,9 @@ targetDb.dropDatabase();
         --username $envMap['MONGO_INITDB_ROOT_USERNAME'] `
         --password $envMap['MONGO_INITDB_ROOT_PASSWORD'] `
         --authenticationDatabase admin *> $null
+
+      & docker compose -f (Join-Path $InfraDir 'docker-compose.yml') exec -T rabbitmq `
+        rabbitmqctl delete_user $smokeRmqAppUser *> $null
     }
   }
   finally {

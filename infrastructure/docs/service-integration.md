@@ -49,6 +49,20 @@ No microservice databases are hardcoded in `infrastructure/`. After starting the
 
 *(Each microservice must use its own separate `<service_db>` and `<service_user>` credentials, never the shared admin/root user.)*
 
+**RabbitMQ (Non-Admin Application Credentials):**
+
+```powershell
+# Windows (PowerShell)
+.\scripts\provision-rabbitmq-user.ps1 -Username <service_mq_user>
+```
+
+```bash
+# Linux / macOS
+./scripts/provision-rabbitmq-user.sh <service_mq_user>
+```
+
+*(Never use `RABBITMQ_ADMIN_USER` from `infrastructure/.env` inside a microservice; provision dedicated non-admin AMQP credentials instead.)*
+
 ---
 
 ## 3. Host-Based Connection Examples (`npm run dev`)
@@ -62,8 +76,8 @@ DATABASE_URL=postgresql://<SERVICE_DB_USER>:<URL_ENCODED_PASSWORD>@localhost:543
 # MongoDB-backed microservice running on host
 MONGODB_URI=mongodb://<SERVICE_DB_USER>:<URL_ENCODED_PASSWORD>@localhost:27017/<SERVICE_DB_NAME>?authSource=<SERVICE_DB_NAME>
 
-# RabbitMQ (event-driven services)
-RABBITMQ_URL=amqp://<RABBITMQ_USER>:<URL_ENCODED_PASSWORD>@localhost:5672
+# RabbitMQ (event-driven services - use non-admin credentials from provision-rabbitmq-user)
+RABBITMQ_URL=amqp://<SERVICE_MQ_USER>:<URL_ENCODED_PASSWORD>@localhost:5672
 ```
 
 ---
@@ -79,8 +93,8 @@ DATABASE_URL=postgresql://<SERVICE_DB_USER>:<URL_ENCODED_PASSWORD>@postgres:5432
 # MongoDB-backed microservice running inside Docker
 MONGODB_URI=mongodb://<SERVICE_DB_USER>:<URL_ENCODED_PASSWORD>@mongo:27017/<SERVICE_DB_NAME>?authSource=<SERVICE_DB_NAME>
 
-# RabbitMQ
-RABBITMQ_URL=amqp://<RABBITMQ_USER>:<URL_ENCODED_PASSWORD>@rabbitmq:5672
+# RabbitMQ (use non-admin credentials from provision-rabbitmq-user)
+RABBITMQ_URL=amqp://<SERVICE_MQ_USER>:<URL_ENCODED_PASSWORD>@rabbitmq:5672
 ```
 
 *(If a password contains special characters such as `@`, `:`, `/`, `?`, `#`, `&`, `%`, `=`, or `+`, URL-encode them first. Never use `localhost` inside a Docker container to reach infrastructure services.)*

@@ -59,12 +59,14 @@ dev-infrastructure/
     ├── config/
     │   └── rabbitmq.conf             # Minimal broker and management configuration
     ├── scripts/
-    │   ├── provision-postgres-db.sh  # On-demand PostgreSQL DB + role provisioning (Bash)
-    │   ├── provision-postgres-db.ps1 # On-demand PostgreSQL DB + role provisioning (PowerShell)
-    │   ├── provision-mongo-db.sh     # On-demand MongoDB DB + scoped user provisioning (Bash)
-    │   ├── provision-mongo-db.ps1    # On-demand MongoDB DB + scoped user provisioning (PowerShell)
-    │   ├── smoke-test.sh             # Cross-platform verification (Linux / macOS)
-    │   └── smoke-test.ps1            # Cross-platform verification (Windows PowerShell)
+    │   ├── provision-postgres-db.sh    # On-demand PostgreSQL DB + role provisioning (Bash)
+    │   ├── provision-postgres-db.ps1   # On-demand PostgreSQL DB + role provisioning (PowerShell)
+    │   ├── provision-mongo-db.sh       # On-demand MongoDB DB + scoped user provisioning (Bash)
+    │   ├── provision-mongo-db.ps1      # On-demand MongoDB DB + scoped user provisioning (PowerShell)
+    │   ├── provision-rabbitmq-user.sh  # On-demand RabbitMQ non-admin app user provisioning (Bash)
+    │   ├── provision-rabbitmq-user.ps1 # On-demand RabbitMQ non-admin app user provisioning (PowerShell)
+    │   ├── smoke-test.sh               # Cross-platform verification (Linux / macOS)
+    │   └── smoke-test.ps1              # Cross-platform verification (Windows PowerShell)
     └── docs/
         └── service-integration.md    # Microservice connection & network integration guide
 ```
@@ -148,9 +150,9 @@ All host ports are bound to `127.0.0.1` only so infrastructure services are not 
 | RabbitMQ (AMQP) | `smarthire-rabbitmq` | `rabbitmq:3.13.7-management-alpine` | `5672` | `127.0.0.1:5672` (`RABBITMQ_AMQP_PORT`) |
 | RabbitMQ (UI/API) | `smarthire-rabbitmq` | `rabbitmq:3.13.7-management-alpine` | `15672` | `127.0.0.1:15672` (`RABBITMQ_MGMT_PORT`) |
 
-## 11. On-Demand Database & Credential Provisioning (PostgreSQL & MongoDB)
+## 11. On-Demand Database & Messaging Credential Provisioning
 
-No microservice databases are hardcoded in this repository. Each microservice provisions its own isolated database and separate credentials using the reusable scripts below.
+No microservice databases or application messaging users are hardcoded in this repository. Each microservice provisions its own isolated database and separate least-privilege credentials using the reusable scripts below.
 
 ### Provision a PostgreSQL Database & Least-Privilege Role
 
@@ -189,10 +191,26 @@ Creates/updates a user inside `<db_name>` with `readWrite` and `dbAdmin` roles s
 - **Initialization note:** `init/01-init-databases.sh` runs only on an empty `smarthire-postgres-data` volume and only hardens the base `POSTGRES_DB`. On-demand provisioning scripts work against the running container at any time without deleting existing volumes.
 - **Schema ownership:** Tables, collections, indexes, and migrations are owned strictly by each individual microservice repository—never by `infrastructure/`.
 
+### Provision a Non-Admin RabbitMQ Application User
+
+Creates/updates a RabbitMQ application user with **no `administrator` or Management UI tags** and configures AMQP permissions on the target vhost (`/` by default), keeping microservice credentials strictly separated from `RABBITMQ_ADMIN_USER`.
+
+**Windows (PowerShell):**
+
+```powershell
+.\scripts\provision-rabbitmq-user.ps1 -Username <service_mq_user>
+```
+
+**Linux / macOS:**
+
+```bash
+./scripts/provision-rabbitmq-user.sh <service_mq_user>
+```
+
 ## 12. RabbitMQ Management Dashboard Access
 
 - **URL:** `http://localhost:15672` (or `http://127.0.0.1:<RABBITMQ_MGMT_PORT>`)
-- **Credentials:** `RABBITMQ_USER` and `RABBITMQ_PASSWORD` from `.env`
+- **Credentials:** `RABBITMQ_ADMIN_USER` and `RABBITMQ_ADMIN_PASSWORD` from `.env` (administrator account only—never use these credentials inside microservice `.env` files)
 - A fixed `hostname: rabbitmq` and `RABBITMQ_NODENAME=rabbit@rabbitmq` ensure persisted queues, exchanges, and messages remain accessible across container recreations.
 
 ## 13. Host-Based Microservice Integration
@@ -280,7 +298,7 @@ Simply run the appropriate on-demand provisioning script for the new microservic
 
 - Ports bind strictly to `127.0.0.1`.
 - Official pinned images (`postgres:16.6-alpine`, `mongo:7.0.15`, `rabbitmq:3.13.7-management-alpine`); no `latest` tags, no `privileged: true`, no Docker socket mounts.
-- Each microservice receives its own separate, least-privilege database credentials (`NOSUPERUSER` in PostgreSQL; `readWrite` + `dbAdmin` on its own DB in MongoDB).
+- Each microservice receives its own separate, least-privilege credentials (`NOSUPERUSER` in PostgreSQL; `readWrite` + `dbAdmin` on its own DB in MongoDB; tagless AMQP-only user in RabbitMQ separated from `RABBITMQ_ADMIN_USER`).
 - `.env` is excluded via `.gitignore`; provisioning and smoke-test scripts never print credentials.
 - Intended strictly for local development—do not reuse `.env` placeholders or Compose settings in production.
 

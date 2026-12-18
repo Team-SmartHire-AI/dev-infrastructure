@@ -23,6 +23,7 @@ SMOKE_PG_USER_A=""
 SMOKE_PG_USER_B=""
 SMOKE_MONGO_DB=""
 SMOKE_MONGO_USER=""
+SMOKE_RMQ_APP_USER=""
 
 pass() {
   echo "[PASS] $1"
@@ -35,12 +36,17 @@ fail() {
 }
 
 cleanup() {
-  if [[ -n "$TEMP_QUEUE" && -n "${RABBITMQ_USER:-}" && -n "${RABBITMQ_PASSWORD:-}" ]]; then
+  if [[ -n "$TEMP_QUEUE" && -n "${RABBITMQ_ADMIN_USER:-}" && -n "${RABBITMQ_ADMIN_PASSWORD:-}" ]]; then
     local encoded_vhost="${RABBITMQ_VHOST:-/}"
     encoded_vhost="${encoded_vhost//\//%2F}"
     local mgmt_url="http://127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}/api/queues/${encoded_vhost}/${TEMP_QUEUE}"
-    printf 'user = "%s:%s"\n' "$RABBITMQ_USER" "$RABBITMQ_PASSWORD" | \
+    printf 'user = "%s:%s"\n' "$RABBITMQ_ADMIN_USER" "$RABBITMQ_ADMIN_PASSWORD" | \
       curl -fsS -K - -X DELETE "$mgmt_url" >/dev/null 2>&1 || true
+  fi
+
+  if [[ -n "$SMOKE_RMQ_APP_USER" ]]; then
+    docker compose -f "${INFRA_DIR}/docker-compose.yml" exec -T rabbitmq \
+      rabbitmqctl delete_user "$SMOKE_RMQ_APP_USER" >/dev/null 2>&1 || true
   fi
 
   if [[ -n "${POSTGRES_USER:-}" && -n "${POSTGRES_PASSWORD:-}" ]]; then
@@ -263,24 +269,48 @@ main() {
     encoded_vhost="${encoded_vhost//\//%2F}"
     local base_mgmt="http://127.0.0.1:${RABBITMQ_MGMT_PORT:-15672}/api"
 
-    if printf 'user = "%s:%s"\n' "$RABBITMQ_USER" "$RABBITMQ_PASSWORD" | \
+    if printf 'user = "%s:%s"\n' "$RABBITMQ_ADMIN_USER" "$RABBITMQ_ADMIN_PASSWORD" | \
       curl -fsS -K - "${base_mgmt}/overview" >/dev/null 2>&1; then
-      pass "RabbitMQ management API is reachable"
+      pass "RabbitMQ management API is reachable by administrator"
     else
-      fail "RabbitMQ management API is unreachable or authentication failed"
+      fail "RabbitMQ management API is unreachable or administrator authentication failed"
+    fi
+
+    SMOKE_RMQ_APP_USER="smoke_rmq_app_${suffix}"
+    local smoke_rmq_app_pass="smoke_rmq_pass_${suffix}"
+    if "${SCRIPT_DIR}/provision-rabbitmq-user.sh" "$SMOKE_RMQ_APP_USER" "$smoke_rmq_app_pass" >/dev/null && \
+       docker compose exec -T rabbitmq rabbitmqctl authenticate_user "$SMOKE_RMQ_APP_USER" "$smoke_rmq_app_pass" >/dev/null 2>&1; then
+      pass "On-demand RabbitMQ provisioning script created non-admin application user"
+    else
+      fail "On-demand RabbitMQ provisioning script or authentication failed"
+    fi
+
+    local rmq_tags
+    rmq_tags="$(docker compose exec -T rabbitmq rabbitmqctl list_users -q --no-table-headers 2>/dev/null | awk -v u="$SMOKE_RMQ_APP_USER" '$1==u {print $2}')"
+    if [[ "$rmq_tags" == "[]" ]]; then
+      pass "Provisioned RabbitMQ application user has no administrator or management tags"
+    else
+      fail "Provisioned RabbitMQ application user has unexpected tags '${rmq_tags}'"
+    fi
+
+    if ! printf 'user = "%s:%s"\n' "$SMOKE_RMQ_APP_USER" "$smoke_rmq_app_pass" | \
+      curl -fsS -K - "${base_mgmt}/overview" >/dev/null 2>&1; then
+      pass "Provisioned RabbitMQ application user cannot access admin management API"
+    else
+      fail "Provisioned RabbitMQ application user unexpectedly accessed admin management API"
     fi
 
     TEMP_QUEUE="smarthire-smoke-test-${suffix}"
     local marker="smarthire-smoke-ok"
-    if printf 'user = "%s:%s"\n' "$RABBITMQ_USER" "$RABBITMQ_PASSWORD" | \
+    if printf 'user = "%s:%s"\n' "$RABBITMQ_ADMIN_USER" "$RABBITMQ_ADMIN_PASSWORD" | \
       curl -fsS -K - -X PUT -H "Content-Type: application/json" \
       -d '{"auto_delete":false,"durable":false}' \
       "${base_mgmt}/queues/${encoded_vhost}/${TEMP_QUEUE}" >/dev/null 2>&1 && \
-      printf 'user = "%s:%s"\n' "$RABBITMQ_USER" "$RABBITMQ_PASSWORD" | \
+      printf 'user = "%s:%s"\n' "$RABBITMQ_ADMIN_USER" "$RABBITMQ_ADMIN_PASSWORD" | \
       curl -fsS -K - -X POST -H "Content-Type: application/json" \
       -d "{\"properties\":{},\"routing_key\":\"${TEMP_QUEUE}\",\"payload\":\"${marker}\",\"payload_encoding\":\"string\"}" \
       "${base_mgmt}/exchanges/${encoded_vhost}/amq.default/publish" | grep -q '"routed":true' && \
-      printf 'user = "%s:%s"\n' "$RABBITMQ_USER" "$RABBITMQ_PASSWORD" | \
+      printf 'user = "%s:%s"\n' "$RABBITMQ_ADMIN_USER" "$RABBITMQ_ADMIN_PASSWORD" | \
       curl -fsS -K - -X POST -H "Content-Type: application/json" \
       -d '{"count":1,"ackmode":"ack_requeue_false","encoding":"auto"}' \
       "${base_mgmt}/queues/${encoded_vhost}/${TEMP_QUEUE}/get" | grep -q "$marker"; then
