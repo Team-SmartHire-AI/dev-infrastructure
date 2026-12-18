@@ -56,6 +56,32 @@ function Assert-ValidIdentifier {
   }
 }
 
+function Assert-DatabaseOwnerMatches {
+  param(
+    [hashtable]$EnvMap,
+    [string]$DatabaseName,
+    [string]$ExpectedOwner
+  )
+
+  $ownerSql = @'
+SELECT pg_catalog.pg_get_userbyid(datdba)
+FROM pg_database
+WHERE datname = :'db_name';
+'@
+
+  $ownerOutput = $ownerSql | & docker compose exec -T -e "PGPASSWORD=$($EnvMap['POSTGRES_PASSWORD'])" postgres `
+    psql -v ON_ERROR_STOP=1 -qAt -h 127.0.0.1 --username $EnvMap['POSTGRES_USER'] --dbname $EnvMap['POSTGRES_DB'] `
+    -v "db_name=$DatabaseName" 2>&1
+  if ($LASTEXITCODE -ne 0) {
+    throw "Failed to inspect existing owner of database '$DatabaseName'."
+  }
+
+  $existingOwner = ($ownerOutput | Out-String).Trim()
+  if (-not [string]::IsNullOrEmpty($existingOwner) -and $existingOwner -cne $ExpectedOwner) {
+    throw "Database '$DatabaseName' already exists and is owned by '$existingOwner', not '$ExpectedOwner'. Refusing to modify database or schema ownership."
+  }
+}
+
 Assert-ValidIdentifier -Value $Database -Label 'database name'
 Assert-ValidIdentifier -Value $Username -Label 'role name'
 
@@ -95,6 +121,8 @@ try {
       throw "PostgreSQL container 'smarthire-postgres' is not running or not ready. Run 'docker compose up -d --wait' first."
     }
 
+    Assert-DatabaseOwnerMatches -EnvMap $envMap -DatabaseName $Database -ExpectedOwner $Username
+
     $clusterSql = @'
 SELECT format(
   'CREATE ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE',
@@ -132,6 +160,8 @@ SELECT format('GRANT ALL PRIVILEGES ON DATABASE %I TO %I', :'db_name', :'role_na
     if ($LASTEXITCODE -ne 0) {
       throw "Failed to provision database '$Database' and role '$Username'."
     }
+
+    Assert-DatabaseOwnerMatches -EnvMap $envMap -DatabaseName $Database -ExpectedOwner $Username
 
     $schemaSql = @'
 SELECT format('ALTER SCHEMA public OWNER TO %I', :'role_name')

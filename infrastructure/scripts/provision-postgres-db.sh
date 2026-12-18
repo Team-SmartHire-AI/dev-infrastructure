@@ -51,6 +51,29 @@ validate_identifier() {
   fi
 }
 
+assert_database_owner_matches() {
+  local db_name="$1"
+  local expected_owner="$2"
+  local existing_owner
+
+  existing_owner="$(docker compose exec -T -e PGPASSWORD="$POSTGRES_PASSWORD" postgres \
+    psql -v ON_ERROR_STOP=1 -qAt \
+    -h 127.0.0.1 \
+    --username "$POSTGRES_USER" \
+    --dbname "$POSTGRES_DB" \
+    -v db_name="$db_name" <<'EOSQL'
+SELECT pg_catalog.pg_get_userbyid(datdba)
+FROM pg_database
+WHERE datname = :'db_name';
+EOSQL
+  )"
+
+  if [[ -n "$existing_owner" && "$existing_owner" != "$expected_owner" ]]; then
+    echo "ERROR: Database '${db_name}' already exists and is owned by '${existing_owner}', not '${expected_owner}'. Refusing to modify database or schema ownership." >&2
+    exit 1
+  fi
+}
+
 main() {
   if [[ $# -lt 2 || $# -gt 3 ]]; then
     usage
@@ -92,6 +115,8 @@ main() {
     exit 1
   fi
 
+  assert_database_owner_matches "$db_name" "$role_name"
+
   docker compose exec -T -e PGPASSWORD="$POSTGRES_PASSWORD" postgres \
     psql -v ON_ERROR_STOP=1 \
     -h 127.0.0.1 \
@@ -129,6 +154,8 @@ SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC', :'db_name')
 SELECT format('GRANT ALL PRIVILEGES ON DATABASE %I TO %I', :'db_name', :'role_name')
 \gexec
 EOSQL
+
+  assert_database_owner_matches "$db_name" "$role_name"
 
   docker compose exec -T -e PGPASSWORD="$POSTGRES_PASSWORD" postgres \
     psql -v ON_ERROR_STOP=1 \

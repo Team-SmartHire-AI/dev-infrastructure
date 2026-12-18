@@ -207,6 +207,30 @@ try {
     Add-Fail 'PostgreSQL cross-database isolation failed'
   }
 
+  $mismatchRejected = $false
+  try {
+    & (Join-Path $ScriptDir 'provision-postgres-db.ps1') -Database $smokePgDbA -Username $smokePgUserB -Password $smokePgPass *> $null
+  }
+  catch {
+    $mismatchRejected = $true
+  }
+
+  if ($mismatchRejected) {
+    $dbOwnerRes = Invoke-PsqlCheck -User $envMap['POSTGRES_USER'] -Password $envMap['POSTGRES_PASSWORD'] -Database $envMap['POSTGRES_DB'] `
+      -Sql "SELECT pg_catalog.pg_get_userbyid(datdba) FROM pg_database WHERE datname = '$smokePgDbA'"
+    $schemaOwnerRes = Invoke-PsqlCheck -User $envMap['POSTGRES_USER'] -Password $envMap['POSTGRES_PASSWORD'] -Database $smokePgDbA `
+      -Sql "SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public'"
+    if ($dbOwnerRes.Output -eq $smokePgUserA -and $schemaOwnerRes.Output -eq $smokePgUserA) {
+      Add-Pass 'PostgreSQL owner-mismatch guard rejected conflicting role and preserved existing ownership'
+    }
+    else {
+      Add-Fail "PostgreSQL ownership state mutated after rejected mismatch (db='$($dbOwnerRes.Output)', schema='$($schemaOwnerRes.Output)')"
+    }
+  }
+  else {
+    Add-Fail 'PostgreSQL provisioning script allowed conflicting database owner'
+  }
+
   $prevErrorAction = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   try {

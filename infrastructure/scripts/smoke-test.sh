@@ -195,6 +195,23 @@ main() {
     fail "PostgreSQL cross-database isolation failed"
   fi
 
+  if ! "${SCRIPT_DIR}/provision-postgres-db.sh" "$SMOKE_PG_DB_A" "$SMOKE_PG_USER_B" "$smoke_pg_pass" >/dev/null 2>&1; then
+    local db_owner schema_owner
+    db_owner="$(docker compose exec -T -e PGPASSWORD="$POSTGRES_PASSWORD" postgres \
+      psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qAtc \
+      "SELECT pg_catalog.pg_get_userbyid(datdba) FROM pg_database WHERE datname = '${SMOKE_PG_DB_A}'" 2>/dev/null || echo "")"
+    schema_owner="$(docker compose exec -T -e PGPASSWORD="$POSTGRES_PASSWORD" postgres \
+      psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$SMOKE_PG_DB_A" -qAtc \
+      "SELECT pg_catalog.pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'public'" 2>/dev/null || echo "")"
+    if [[ "$db_owner" == "$SMOKE_PG_USER_A" && "$schema_owner" == "$SMOKE_PG_USER_A" ]]; then
+      pass "PostgreSQL owner-mismatch guard rejected conflicting role and preserved existing ownership"
+    else
+      fail "PostgreSQL ownership state mutated after rejected mismatch (db='${db_owner}', schema='${schema_owner}')"
+    fi
+  else
+    fail "PostgreSQL provisioning script allowed conflicting database owner"
+  fi
+
   if docker compose exec -T mongo mongosh --quiet \
     --username "$MONGO_INITDB_ROOT_USERNAME" \
     --password "$MONGO_INITDB_ROOT_PASSWORD" \
