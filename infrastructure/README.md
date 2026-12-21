@@ -59,6 +59,10 @@ dev-infrastructure/
     ├── config/
     │   └── rabbitmq.conf             # Minimal broker and management configuration
     ├── scripts/
+    │   ├── amqp/
+    │   │   ├── amqp-smoke-test.mjs     # Shared AMQP 0-9-1 publish/consume smoke-test helper
+    │   │   ├── package.json            # Lightweight amqplib dependency manifest
+    │   │   └── package-lock.json       # Locked amqplib dependency tree
     │   ├── provision-postgres-db.sh    # On-demand PostgreSQL DB + role provisioning (Bash)
     │   ├── provision-postgres-db.ps1   # On-demand PostgreSQL DB + role provisioning (PowerShell)
     │   ├── provision-mongo-db.sh       # On-demand MongoDB DB + scoped user provisioning (Bash)
@@ -75,6 +79,7 @@ dev-infrastructure/
 
 - **Git**
 - **Docker Engine** / **Docker Desktop** (with **Docker Compose v2**)
+- **Node.js (v20+ / LTS)** and **npm** *(used by the shared AMQP 0-9-1 smoke-test helper `scripts/amqp/amqp-smoke-test.mjs`)*
 - **curl** *(for Linux/macOS smoke tests)* or **PowerShell 5.1+** *(Windows)*
 
 ## 6. Docker Installation and Verification
@@ -267,7 +272,36 @@ docker compose down             # Stop and remove containers & network (keeps vo
 - **Recommended order:** Start `infrastructure` (`docker compose up -d --wait`) → start microservices. On shutdown: stop microservices → stop `infrastructure`.
 
 ### Smoke Tests
-Run `./scripts/smoke-test.sh` (Linux/macOS) or `.\scripts\smoke-test.ps1` (Windows) to verify container health, on-demand PostgreSQL & MongoDB provisioning, least-privilege isolation, RabbitMQ publish/consume on a temporary queue, network, and volumes. All temporary smoke-test databases, roles, users, and queues are automatically deleted on exit.
+Run `./scripts/smoke-test.sh` (Linux/macOS) or `.\scripts\smoke-test.ps1` (Windows) to verify container health, configured host ports (`POSTGRES_PORT`, `MONGO_PORT`, `RABBITMQ_AMQP_PORT`, `RABBITMQ_MGMT_PORT`), on-demand PostgreSQL & MongoDB provisioning, least-privilege isolation, RabbitMQ AMQP 0-9-1 publish-and-consume messaging, network, and persistent volumes. Dependent checks require their prerequisites to succeed (skipping cleanly with `[SKIP]` if a prerequisite fails, rather than reporting false passes), and all temporary smoke-test databases, roles, users, exchanges, and queues are automatically deleted on exit.
+
+#### AMQP 0-9-1 Functional Smoke Test
+- **Purpose:** Verifies end-to-end RabbitMQ broker messaging over the AMQP 0-9-1 protocol (`5672`) using a **non-admin application user** (`tags: none`), publisher confirms, message consumption matching a unique test ID, `ack`, and least-privilege negative permission checks (invalid credentials, missing write permission, missing read permission).
+- **Health Check vs. AMQP Functional Smoke Test:**
+  - The Docker Compose **health check** (`rabbitmq-diagnostics -q check_running` / `ping`) only confirms the RabbitMQ Erlang node and broker process are alive inside the container.
+  - The **AMQP functional smoke test** (`scripts/amqp/amqp-smoke-test.mjs`) acts as a real microservice client over the exposed host AMQP port: it authenticates with non-admin application credentials against `RABBITMQ_VHOST`, declares an isolated temporary exchange and queue, awaits publisher confirms, consumes and validates the payload, acknowledges it, and confirms unauthorized operations fail.
+- **Required Prerequisites & Environment Variables:**
+  - `Node.js` / `npm` on the host (dependencies in `scripts/amqp/` are automatically installed via `npm ci` / `npm install` on first smoke-test run).
+  - Uses `.env` variables: `RABBITMQ_AMQP_PORT`, `RABBITMQ_MGMT_PORT`, `RABBITMQ_ADMIN_USER`, `RABBITMQ_ADMIN_PASSWORD`, `RABBITMQ_VHOST`.
+  - Optional: set `RABBITMQ_APP_USER` and `RABBITMQ_APP_PASSWORD` (e.g., via `.env` or shell environment) to test an already-provisioned non-admin service account; otherwise the smoke test automatically provisions and cleans up a temporary non-admin user (`smoke_rmq_app_*`) for the run.
+- **Execution:**
+  ```bash
+  # Linux / macOS
+  ./scripts/smoke-test.sh
+  ```
+  ```powershell
+  # Windows PowerShell
+  .\scripts\smoke-test.ps1
+  ```
+- **Expected Successful Output (AMQP section):**
+  ```text
+  [PASS] On-demand RabbitMQ provisioning script created non-admin application user
+  [PASS] RabbitMQ application user has no administrator or management tags
+  [PASS] RabbitMQ application user cannot access admin management API (HTTP 401)
+  [PASS] AMQP publish with publisher confirms, consume, and ack succeeded using non-admin application credentials
+  [PASS] AMQP negative test: invalid application credentials rejected
+  [PASS] AMQP negative test: user missing write permission rejected on publish
+  [PASS] AMQP negative test: user missing read permission rejected on consume
+  ```
 
 ## 18. Persistent Volume Management
 
@@ -307,10 +341,13 @@ Simply run the appropriate on-demand provisioning script for the new microservic
 | Issue | Likely Cause & Resolution |
 | --- | --- |
 | **Docker daemon not running** | Start Docker Desktop (Windows/macOS) or `sudo systemctl start docker` (Linux). |
-| **Port already in use** | Another local PostgreSQL (`5432`), MongoDB (`27017`), or RabbitMQ (`5672`/`15672`) is running. Stop it or change the port in `.env`. |
+| **Port already in use** | Another local service (for example a host-installed MongoDB on `27017`, PostgreSQL on `5432`, or RabbitMQ on `5672`/`15672`) is already listening on the default host port. Either stop the conflicting local service, or keep `.env.example` unchanged and override the port in your local `.env` (for example `MONGO_PORT=27018`). Both provisioning scripts (`Host URI`) and smoke tests automatically use your configured port; containerized microservices on `smarthire-network` still use internal container ports (`mongo:27017`, `postgres:5432`, `rabbitmq:5672`). |
 | **Missing environment variables** | `.env` was not created or is missing keys. Copy `.env.example` to `.env` and fill in every required variable. |
 | **PostgreSQL / MongoDB authentication failures** | Password mismatch with existing volume, unescaped special characters in URI, wrong `authSource=<db_name>` for MongoDB, or service DB/user not yet provisioned via `scripts/provision-*`. |
-| **RabbitMQ authentication failures** | Credentials in `.env` do not match the already-initialized `smarthire-rabbitmq-data` volume, or special characters in `RABBITMQ_URL` need URL encoding. |
+| **RabbitMQ authentication failures** | Credentials in `.env` do not match the already-initialized `smarthire-rabbitmq-data` volume, `RABBITMQ_APP_USER` was not provisioned on `RABBITMQ_VHOST`, or special characters in `RABBITMQ_URL` need URL encoding. |
+| **RabbitMQ AMQP permission denied (`ACCESS_REFUSED`)** | The application user lacks configure/write/read regex permissions on `RABBITMQ_VHOST`. Re-run `provision-rabbitmq-user.sh` / `.ps1` with the target username. |
+| **AMQP smoke test missing `amqplib` or Node.js** | Ensure Node.js (`v20+`) and `npm` are installed on the host, or run `npm ci` inside `scripts/amqp/`. |
+| **AMQP connection timeout** | RabbitMQ container is stopped, unhealthy, or blocked on `RABBITMQ_AMQP_PORT`. Check `docker compose ps` and `docker compose logs rabbitmq`. |
 | **Unhealthy containers** | Inspect `docker compose logs postgres`, `docker compose logs mongo`, or `docker compose logs rabbitmq`. |
 | **Database init scripts not executing** | `init/` only runs on a brand-new empty volume. Use `scripts/provision-postgres-db.*` to create databases at any time without touching volumes. |
 | **Existing volumes contain older admin credentials** | Changing admin passwords in `.env` after initial startup does not alter existing root users stored in volumes. Update the password inside the DB/broker or intentionally reset local volumes (`docker compose down -v`). |

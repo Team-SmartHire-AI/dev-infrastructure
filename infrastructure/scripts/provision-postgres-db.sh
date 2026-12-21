@@ -37,7 +37,9 @@ load_env_file() {
       val="${val#\"}"
       val="${val%\'}"
       val="${val#\'}"
-      export "${key}=${val}"
+      if [[ -z "${!key:-}" ]]; then
+        export "${key}=${val}"
+      fi
     fi
   done < "$ENV_FILE"
 }

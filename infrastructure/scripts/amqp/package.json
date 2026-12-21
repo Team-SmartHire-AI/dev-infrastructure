@@ -1,0 +1,10 @@
+{
+  "name": "smarthire-infra-amqp-smoke-test",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lightweight AMQP 0-9-1 smoke-test runner for SmartHire local infrastructure",
+  "type": "module",
+  "dependencies": {
+    "amqplib": "^0.10.5"
+  }
+}

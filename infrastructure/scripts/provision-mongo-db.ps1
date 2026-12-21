@@ -47,6 +47,11 @@ function Load-EnvMap {
     }
     $map[$key] = $val
   }
+  foreach ($entry in [Environment]::GetEnvironmentVariables('Process').GetEnumerator()) {
+    if (-not [string]::IsNullOrEmpty([string]$entry.Value)) {
+      $map[[string]$entry.Key] = [string]$entry.Value
+    }
+  }
   return $map
 }
 

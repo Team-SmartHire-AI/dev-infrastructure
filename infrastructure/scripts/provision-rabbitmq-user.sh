@@ -38,7 +38,9 @@ load_env_file() {
       val="${val#\"}"
       val="${val%\'}"
       val="${val#\'}"
-      export "${key}=${val}"
+      if [[ -z "${!key:-}" ]]; then
+        export "${key}=${val}"
+      fi
     fi
   done < "$ENV_FILE"
 }
@@ -91,12 +93,12 @@ main() {
 
   cd "$INFRA_DIR"
 
-  if ! docker compose -f "${INFRA_DIR}/docker-compose.yml" exec -T rabbitmq rabbitmq-diagnostics -q check_running >/dev/null 2>&1; then
+  if ! docker compose -f "docker-compose.yml" exec -T rabbitmq rabbitmq-diagnostics -q check_running >/dev/null 2>&1; then
     echo "ERROR: RabbitMQ container 'smarthire-rabbitmq' is not running or not ready. Run 'docker compose up -d --wait' first." >&2
     exit 1
   fi
 
-  docker compose -f "${INFRA_DIR}/docker-compose.yml" exec -T \
+  MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" docker compose -f "docker-compose.yml" exec -T \
     -e TARGET_USER="$app_user" \
     -e TARGET_PASS="$app_password" \
     -e TARGET_VHOST="$target_vhost" \
